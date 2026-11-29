@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analytics</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin-bottom: 20px; }
+  @media (max-width: 1000px) { .kpis { grid-template-columns: 1fr 1fr; } }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 1000px) { .charts { grid-template-columns: 1fr; } }
+  .chart { height: 300px; position: relative; }
+  .wide { grid-column: 1 / -1; }
+  .period { display: flex; gap: 8px; margin-bottom: 20px; align-items: center; }
+  .period button.on { background: var(--accent); border-color: var(--accent); }
+  .flowhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .flowhead .label { margin: 0; }
+  .nav { display: flex; gap: 6px; align-items: center; }
+  .nav button { padding: 6px 12px; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <nav><a href="/control" data-i18n="nav_live"></a><a href="/analytics" class="active" data-i18n="nav_analytics"></a></nav>
+  <nav><span class="lang"><button data-lang="ru">RU</button><button data-lang="en">EN</button></span></nav>
+</header>
+<main>
+  <div class="period">
+    <button data-p="today" class="on" data-i18n="today"></button><button data-p="all" data-i18n="all_time"></button>
+    <span class="sub" id="updated"></span>
+  </div>
+  <div class="kpis">
+    <div class="card"><p class="label" data-i18n="k_visitors"></p><div class="big" id="k_visitors">0</div><div class="sub" data-i18n="k_visitors_sub"></div></div>
+    <div class="card"><p class="label" data-i18n="k_dwell"></p><div class="big" id="k_dwell">0</div><div class="sub" data-i18n="k_dwell_sub"></div></div>
+    <div class="card"><p class="label" data-i18n="k_imps"></p><div class="big" id="k_imps">0</div><div class="sub" data-i18n="k_imps_sub"></div></div>
+    <div class="card"><p class="label" data-i18n="k_targeted"></p><div class="big" id="k_targeted">0%</div><div class="sub" data-i18n="k_targeted_sub"></div></div>
+    <div class="card"><p class="label" data-i18n="k_reach"></p><div class="big" id="k_reach">0%</div><div class="sub" data-i18n="k_reach_sub"></div></div>
+  </div>
+  <div class="charts">
+    <div class="card wide">
+      <div class="flowhead">
+        <p class="label" id="flowTitle"></p>
+        <div class="legend" id="legend"></div>
+        <div class="nav">
+          <button id="back" title="Earlier">◀</button>
+          <button id="fwd" title="Later">▶</button>
+          <button id="now" data-i18n="now"></button>
+        </div>
+      </div>
+      <div class="chart" style="height:320px"><canvas id="c_flow"></canvas></div>
+      <div class="hint" data-i18n="flow_hint"></div>
+    </div>
+    <div class="card"><p class="label" data-i18n="by_group"></p><div class="chart"><canvas id="c_cat"></canvas></div></div>
+    <div class="card"><p class="label" data-i18n="by_age"></p><div class="chart"><canvas id="c_age"></canvas></div></div>
+    <div class="card wide"><p class="label" data-i18n="by_video"></p><div class="chart" id="adsBox"><canvas id="c_ads"></canvas></div></div>
+    <div class="card"><p class="label" data-i18n="by_reason"></p><div class="chart"><canvas id="c_reason"></canvas></div></div>
+    <div class="card"><p class="label" data-i18n="dwell_group"></p><div class="chart"><canvas id="c_dwell"></canvas></div></div>
+  </div>
+</main>
+<script src="/static/chart.umd.js"></script>
+<script src="/static/hammer.min.js"></script>
+<script src="/static/chartjs-plugin-zoom.min.js"></script>
+<script src="/static/common.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const CSSV = (n) => getComputedStyle(document.documentElement).getPropertyValue("--" + n).trim();
+  const ACC = CSSV("accent");
+  Chart.defaults.color = CSSV("muted");
+  Chart.defaults.borderColor = CSSV("line");
+  Chart.defaults.font.family = 'Inter, system-ui, sans-serif';
+  let period = "today", lastData = null;
+  const charts = {};
+
+  const TIP = { backgroundColor: CSSV("header-bg"), borderColor: CSSV("header-2"), borderWidth: 1, padding: 10,
+                titleColor: "#fff", bodyColor: "#fff", displayColors: true, boxPadding: 4 };
+
+  function bar(id, lbls, data, colors, opts = {}) {
+    if (charts[id]) {                                   // обновляем данные, не пересоздавая график
+      charts[id].data.labels = lbls;
+      Object.assign(charts[id].data.datasets[0], { data, backgroundColor: colors, borderColor: colors });
+      charts[id].update("none");
+      return;
+    }
+    const unitKey = opts.unit;
+    charts[id] = new Chart($(id), {
+      type: opts.type || "bar",
+      data: { labels: lbls, datasets: [{ data, backgroundColor: colors, borderColor: colors, borderRadius: 6,
+                                          fill: false,
+                                          tension: .3, pointRadius: 0 }] },
+      options: { maintainAspectRatio: false, animation: false, indexAxis: opts.horizontal ? "y" : "x",
+                 interaction: { mode: "index", intersect: false },
+                 plugins: { legend: { display: false },
+                            tooltip: { ...TIP, displayColors: false,
+                                       callbacks: { label: (c) => ` ${c.formattedValue}${unitKey ? T[unitKey] : ""}` } } },
+                 scales: { x: { grid: { display: !opts.horizontal }, ticks: { precision: 0, maxTicksLimit: 13, maxRotation: 0 } },
+                           y: { beginAtZero: true, ticks: { precision: 0 } } } },
+    });
+  }
+
+  // ---- поток посетителей: прокрутка влево/вправо, масштаб, подсказки
+  const SERIES = ["women", "men", "kids", "unknown"];
+  let follow = true;            // окно «прилипает» к текущему времени, пока его не сдвинули вручную
+
+  function flow(tl) {
+    const n = tl.labels.length, win = tl.step === 60 ? 60 : 48;   // видно: 60 минут или 48 часов
+    $("flowTitle").textContent = tl.step === 60 ? T.flow_min : T.flow_hour;
+    const c = charts.c_flow;
+    if (c && c.$step === tl.step) {
+      const xs = c.options.scales.x, wasAtEnd = follow || xs.max >= c.data.labels.length - 1;
+      c.data.labels = tl.labels;
+      SERIES.forEach((k, i) => Object.assign(c.data.datasets[i], { data: tl.series[k], label: T.cat[k] }));
+      c.options.plugins.zoom.limits.x.max = n - 1;          // день продолжается — граница прокрутки растёт
+      if (wasAtEnd) { const w = (xs.max ?? n - 1) - (xs.min ?? 0); xs.max = n - 1; xs.min = Math.max(0, n - 1 - w); }
+      c.update("none");
+      return;
+    }
+    if (c) c.destroy();
+    follow = true;
+    charts.c_flow = new Chart($("c_flow"), {
+      type: "bar",
+      data: { labels: tl.labels,
+              datasets: SERIES.map((k) => ({ label: T.cat[k], data: tl.series[k],
+                                             backgroundColor: CAT_COLORS[k], borderRadius: 3, stack: "v" })) },
+      options: {
+        maintainAspectRatio: false, animation: false,
+        interaction: { mode: "index", intersect: false },
+        scales: { x: { stacked: true, min: Math.max(0, n - win), max: n - 1, grid: { display: false },
+                       ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 12 } },
+                  y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } },
+        plugins: {
+          legend: { display: false },
+          tooltip: { ...TIP, filter: (i) => i.raw > 0,
+                     callbacks: { footer: (items) => T.total + ": " + items.reduce((s, i) => s + i.raw, 0) } },
+          zoom: { limits: { x: { min: 0, max: n - 1, minRange: 10 } },
+                  pan: { enabled: true, mode: "x", onPanComplete: atEnd },
+                  zoom: { wheel: { enabled: false }, pinch: { enabled: false } } },   // масштаб не меняется, только прокрутка
+        },
+      },
+    });
+    charts.c_flow.$step = tl.step;
+    legend();
+  }
+  function legend() {
+    $("legend").innerHTML = SERIES.map((k) => `<span><i style="background:${CAT_COLORS[k]}"></i>${T.cat[k]}</span>`).join("");
+  }
+  function atEnd({ chart }) { follow = chart.options.scales.x.max >= chart.data.labels.length - 1; }
+  const step = (dir) => { const c = charts.c_flow, xs = c.scales.x; c.pan({ x: -dir * (xs.right - xs.left) * 0.8 }, undefined, "none"); atEnd({ chart: c }); };
+  $("back").onclick = () => step(-1);
+  $("fwd").onclick = () => step(1);
+  $("now").onclick = () => { const c = charts.c_flow; c.$step = null; load(); };
+
+  async function load() {
+    draw(lastData = await fetch(`/api/analytics?period=${period}`).then((r) => r.json()));
+  }
+  function draw(d) {
+    $("k_visitors").textContent = d.kpi.visitors;
+    $("k_dwell").textContent = d.kpi.avg_dwell + T.u_s;
+    $("k_imps").textContent = d.kpi.impressions;
+    $("k_targeted").textContent = d.kpi.targeted + "%";
+    $("k_reach").textContent = d.kpi.got_own_ad + "%";
+
+    flow(d.timeline);
+    const cats = ["women", "men", "kids", "unknown"];
+    bar("c_cat", cats.map((c) => T.cat[c]), cats.map((c) => d.visitors_by_category[c] || 0), cats.map((c) => CAT_COLORS[c]), { unit: "u_visitors" });
+    const ages = Object.keys(T.ages);
+    bar("c_age", ages.map((a) => T.ages[a]), ages.map((a) => d.visitors_by_age[a] || 0), ACC, { unit: "u_visitors" });
+    $("adsBox").style.height = Math.max(300, d.impressions_by_ad.length * 28 + 40) + "px";
+    bar("c_ads", d.impressions_by_ad.map((a) => a.video.split("/").pop().replace(/\.[^.]+$/, "")),
+        d.impressions_by_ad.map((a) => a.count), d.impressions_by_ad.map((a) => CAT_COLORS[a.category]), { horizontal: true, unit: "u_imps" });
+    const rs = Object.keys(d.impressions_by_reason);
+    bar("c_reason", rs.map((r) => T.reason[r] || r), rs.map((r) => d.impressions_by_reason[r]), CSSV("general"), { horizontal: true, unit: "u_imps" });
+    bar("c_dwell", cats.map((c) => T.cat[c]), cats.map((c) => d.dwell_by_category[c] || 0), cats.map((c) => CAT_COLORS[c]), { unit: "u_s" });
+    $("updated").textContent = T.updated + " " + new Date().toLocaleTimeString(LANG === "ru" ? "ru-RU" : "en-GB");
+  }
+
+  document.querySelectorAll(".period button").forEach((b) => b.onclick = () => {
+    period = b.dataset.p;
+    document.querySelectorAll(".period button").forEach((x) => x.classList.toggle("on", x === b));
+    load();
+  });
+  initLang(() => { if (lastData) { draw(lastData); legend(); } });
+  load();
+  setInterval(load, 10000);
+</script>
+</body>
+</html>

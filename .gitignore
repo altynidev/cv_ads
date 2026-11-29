@@ -1,0 +1,33 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Models (downloaded automatically on first run, too big for git)
+models/
+*.onnx
+*.safetensors
+*.pth
+
+# Ads and test videos (copyrighted / large)
+videos/
+sources/
+*.mp4
+*.mov
+*.avi
+
+# Local data
+analytics.db
+check/
+
+# Mockups and temp files
+static/mock*.html
+static/mock*.css
+static/mock_fonts.css
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

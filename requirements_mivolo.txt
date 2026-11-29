@@ -1,0 +1,10 @@
+# Дополнительно для GENDER_MODEL = "mivolo". Ставится через install_mivolo.bat
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+transformers==4.51.0
+accelerate==1.8.1
+timm==0.8.13.dev0
+scipy
+pandas
+pillow

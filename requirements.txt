@@ -1,0 +1,5 @@
+fastapi
+onnx
+onnxruntime
+opencv-contrib-python
+uvicorn

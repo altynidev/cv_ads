@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ad Screen</title>
+<link rel="stylesheet" href="/static/fonts/sans.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #curtain { position: fixed; inset: 0; background: #000; opacity: 1; pointer-events: none; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+           justify-content: center; gap: 16px; background: #1C1F24; color: #FFFFFF; cursor: pointer;
+           font: 600 28px Inter, system-ui, sans-serif; z-index: 10; }
+  #start small { font-weight: 400; font-size: 16px; color: #A9B0BA; }
+</style>
+</head>
+<body>
+<video id="video" playsinline></video>
+<div id="curtain"></div>
+<div id="start"><span data-i18n="start_screen"></span><small data-i18n="start_hint"></small></div>
+<script src="/static/common.js"></script>
+<script>
+  applyI18n();
+  const video = document.getElementById("video");
+  const player = new SyncedPlayer(video, document.getElementById("curtain"), { reportEnded: true });
+  let started = false, last = null;
+
+  document.getElementById("start").onclick = (e) => {
+    started = true;
+    e.currentTarget.remove();
+    if (last) { video.muted = last.muted; player.update(last); video.play().catch(() => {}); }
+  };
+
+  subscribe((st) => {
+    last = st;
+    video.muted = st.muted;
+    if (started) player.update(st);
+  });
+</script>
+</body>
+</html>
