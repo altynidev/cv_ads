@@ -1,6 +1,6 @@
 <div align="center">
 
-# SmartScreen AI
+# CV ads
 
 **Real-time audience-targeted advertising for digital screens**
 
