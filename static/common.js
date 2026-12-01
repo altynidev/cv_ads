@@ -178,14 +178,30 @@ function drawFaces(img, layer, faces) {
   const cw = img.clientWidth, ch = img.clientHeight, k = Math.min(cw / nw, ch / nh);
   const ox = (cw - nw * k) / 2, oy = (ch - nh * k) / 2;          // поля при object-fit: contain
   const GENDER = { women: "Woman", men: "Man", unknown: "Unknown" };
-  layer.innerHTML = (faces || []).map((f) => {
+  // Рамки не пересоздаём, а двигаем: у каждого человека своя рамка (по id),
+  // поэтому CSS-переход плавно ведёт её от старого места к новому.
+  const alive = new Set();
+  for (const f of faces || []) {
+    const id = "face-" + f.id;
+    alive.add(id);
+    let el = layer.querySelector("#" + id);
+    if (!el) {
+      el = document.createElement("div");
+      el.id = id;
+      el.className = "face appear";
+      el.innerHTML = "<span></span>";
+      layer.appendChild(el);
+      requestAnimationFrame(() => el.classList.remove("appear"));
+    }
     const cat = f.confirmed ? f.category : null;
-    const col = cat ? CAT_COLORS[cat] : CAT_COLORS.unknown;
     const label = !f.confirmed ? "Analyzing..." : cat === "kids" ? "Child" : `${GENDER[cat]} | ${f.age}`;
     const x = ox + f.x * nw * k, y = oy + f.y * nh * k, w = f.w * nw * k, h = f.h * nh * k;
-    return `<div class="face${y < 30 ? " inside" : ""}" style="--c:${col};left:${x}px;top:${y}px;width:${w}px;height:${h}px">
-              <span>${label}</span></div>`;
-  }).join("");
+    el.style.cssText = `--c:${cat ? CAT_COLORS[cat] : CAT_COLORS.unknown};left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+    el.classList.toggle("inside", y < 30);
+    const span = el.firstChild;
+    if (span.textContent !== label) span.textContent = label;
+  }
+  for (const el of [...layer.children]) if (!alive.has(el.id)) el.remove();
 }
 
 // ------------------------------------------------------------------ Камера: кадр за кадром

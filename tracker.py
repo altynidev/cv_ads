@@ -22,11 +22,11 @@ class Track:
         self.center = center
         self.box = None
         self.look = None         # цвета одежды (для сопоставления в толпе)
+        self.sbox = None             # сглаженная рамка (только для отображения)
         self.velocity = (0.0, 0.0)   # px/с, чтобы предсказать, где лицо будет в следующем кадре
         self.ages = []
         self.p_female = []       # вероятность «женщина» в каждом анализе
-        self.first_seen = self.last_seen = self.prev_seen = time.time()
-        self.last_vote = 0.0
+        self.first_seen = self.last_seen = time.time()
         self.visitor_id = None   # id записи в базе (после подтверждения)
         self.served = False      # уже видел рекламу своей категории
 
@@ -37,31 +37,18 @@ class Track:
             self.velocity = (0.5 * self.velocity[0] + 0.5 * v[0], 0.5 * self.velocity[1] + 0.5 * v[1])
         if look is not None:
             self.look = look if self.look is None else 0.7 * self.look + 0.3 * look
-        self.prev_seen = self.last_seen
         self.center, self.box = center, box
-        if age is not None:
-            self.vote(age, p_female)
-        self.last_seen = time.time()
-
-    def vote(self, age, p_female):
-        """Одна оценка пола и возраста. Лицо можно отследить и без оценки (модель занята другими)."""
-        self.last_vote = time.time()
+        # сглаженная рамка для экрана: убирает дрожание размера и позиции от кадра к кадру
+        a = C.BOX_SMOOTHING
+        self.sbox = box if self.sbox is None else tuple(a * o + (1 - a) * n for o, n in zip(self.sbox, box))
         self.ages = (self.ages + [age])[-C.HISTORY:]
         self.p_female = (self.p_female + [p_female])[-C.HISTORY:]
-
-    @property
-    def votes(self):
-        return len(self.ages)
+        self.last_seen = time.time()
 
     @property
     def confirmed(self):
         """Засчитан, если накопилось MIN_VOTES оценок и человек виден хотя бы CONFIRM_SEC."""
-        if C.GENDER_MODEL == "mivolo":                  # MiVOLO уверенная: хватает 1 чёткой оценки
-            sure = self.votes >= 1 and abs(mean(self.p_female) - 0.5) >= 0.4
-            enough = self.votes >= C.MIVOLO_MIN_VOTES or sure
-        else:
-            enough = self.votes >= C.MIN_VOTES
-        return enough and self.last_seen - self.first_seen >= C.CONFIRM_SEC
+        return len(self.ages) >= C.MIN_VOTES and self.last_seen - self.first_seen >= C.CONFIRM_SEC
 
     @property
     def age(self):
@@ -103,16 +90,6 @@ class CentroidTracker:
         self.next_id = 1
         self.removed = []        # ушедшие треки, их забирает движок для записи в базу
 
-    def split(self, track, look=None):
-        """Трекер ошибся: под старым номером оказался другой человек (модель уверенно говорит другой пол).
-        Старый человек остаётся со своей историей, новому даём новый номер."""
-        new = Track(self.next_id, track.center)
-        self.next_id += 1
-        new.box, new.look = track.box, look
-        self.tracks[new.id] = new
-        track.last_seen = track.prev_seen                       # этот кадр был не про него
-        return new
-
     def update(self, detections, frame_width=1280):
         """detections: список (center, box, age, p_female, look). Возвращает треки в том же порядке."""
         now = time.time()
@@ -125,12 +102,11 @@ class CentroidTracker:
         max_dist = C.TRACK_MAX_DISTANCE * frame_width
         pairs = []
         for di, (center, box, _, _, look) in enumerate(detections):
-            base = max(max_dist, 1.5 * box[2])                   # крупное (близкое) лицо двигается в кадре быстрее
+            limit = max(max_dist, 1.5 * box[2])                  # крупное (близкое) лицо двигается в кадре быстрее
             for tid, t in self.tracks.items():
                 if t.box and not 0.6 < box[2] / max(t.box[2], 1) < 1.6:
                     continue                                     # лицо другого размера -> другой человек
-                dt = min(now - t.last_seen, 2.0)
-                limit = base * max(1.0, dt / 0.5)                # чем дольше не видели, тем дальше мог уйти
+                dt = min(now - t.last_seen, 1.0)
                 px, py = t.center[0] + t.velocity[0] * dt, t.center[1] + t.velocity[1] * dt
                 dist = ((px - center[0]) ** 2 + (py - center[1]) ** 2) ** 0.5
                 if dist >= limit:
@@ -138,7 +114,7 @@ class CentroidTracker:
                 diff = 0.0
                 if look is not None and t.look is not None:
                     diff = cv2.compareHist(t.look, look, cv2.HISTCMP_BHATTACHARYYA)
-                    if diff > C.TRACK_MAX_LOOK_DIFF + 0.25 * min(1.0, dt):   # за долгую паузу вид меняется сильнее
+                    if diff > C.TRACK_MAX_LOOK_DIFF:
                         continue                                 # другая одежда -> другой человек
                 pairs.append((dist / limit + diff, di, tid))
         match, used = {}, set()

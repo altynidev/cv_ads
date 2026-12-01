@@ -10,7 +10,6 @@ and the system picks the next ad for that audience. Built as a demo for airports
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![OpenCV](https://img.shields.io/badge/OpenCV-YuNet-5C3EE8?logo=opencv&logoColor=white)
-![PyTorch](https://img.shields.io/badge/PyTorch-MiVOLO-EE4C2C?logo=pytorch&logoColor=white)
 ![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-FairFace-005CED?logo=onnx&logoColor=white)
 ![Privacy](https://img.shields.io/badge/faces-never_stored-2ea44f)
 
@@ -25,7 +24,8 @@ and the system picks the next ad for that audience. Built as a demo for airports
 
 - **Live audience detection** — face detection, tracking and gender / age estimation in real time on a regular laptop CPU (no GPU needed)
 - **Smart ad selection** — the next ad is chosen when the current one ends, based on everyone who watched it
-- **Hybrid recognition** — a fast model labels everyone instantly, a stronger model (face + body) double-checks in the background
+- **Smooth tracking** — each person keeps one face box that glides after them, with motion prediction and smoothing
+- **Calibrated gender estimation** — the model's bias toward "man" is corrected and measured on 939 labeled faces
 - **Three web pages** — control panel, full-screen ad screen, analytics dashboard
 - **Any video source** — webcam, video file or IP camera (RTSP), switchable on the fly
 - **Manual override** — play any ad with one click
@@ -40,10 +40,9 @@ flowchart LR
     A[Camera / video / RTSP] --> B[YuNet<br/>face detection]
     B --> C[Filters<br/>size, head turn]
     C --> D[Tracker<br/>who is who]
-    D --> E[FairFace<br/>fast labels]
-    D --> F[MiVOLO<br/>face + body check]
-    E --> G[Votes per person]
-    F --> G
+    D --> E[FairFace<br/>gender + age]
+    E --> K[Calibration<br/>bias correction]
+    K --> G[Votes per person]
     G --> H[Rules<br/>pick category]
     H --> I[Ad screen]
     G --> J[(SQLite<br/>anonymous stats)]
@@ -51,7 +50,7 @@ flowchart LR
 
 1. **Detection.** [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) finds faces and 5 landmarks (eyes, nose, mouth corners). Too small faces and faces turned to the side are skipped.
 2. **Tracking.** Each face is matched to a known person by predicted position (with speed), face size and clothing colors, so one person = one visitor.
-3. **Recognition.** In `hybrid` mode FairFace labels every face several times per second. [MiVOLO](https://github.com/WildChlamydia/MiVOLO) (a transformer that looks at the face *and* the body) re-checks people in a background thread, new people first. Its answer has priority. A person is counted only after MiVOLO has confirmed them.
+3. **Recognition.** [FairFace](https://github.com/joojs/fairface) (ResNet34) estimates gender and age for every face several times per second. Its gender score is calibrated (`GENDER_BIAS_SHIFT`), then averaged over the last 30 analyses of the same person. A person is counted after being seen for 1 s with at least 3 analyses.
 4. **Decision.** When an ad ends, everyone seen during it is weighted (new viewer 1.0, already served 0.3, left early ×0.5), and the rules choose the next category:
 
 | Situation | Result |
@@ -64,15 +63,16 @@ flowchart LR
 
 Inside a category the least-shown ad of the day plays next, never the same ad twice in a row.
 
-## Recognition modes
+## Accuracy
 
-Set `GENDER_MODEL` in `config.py`:
+Measured on **939 face crops** from test videos (airports and a street). Reference labels come from the MiVOLO v2 model (face + body), spot-checked by eye.
 
-| Mode | Speed | Accuracy | Notes |
+| Setting | All faces | Women | Men |
 |---|---|---|---|
-| `fairface` | fast | good on frontal faces | lightweight, no extra install |
-| `mivolo` | slow | best | uses face + body |
-| `hybrid` | fast | best | **recommended**: FairFace instantly, MiVOLO corrects |
+| FairFace, no calibration | 89.1% | 75.6% | 98.6% |
+| FairFace, calibrated (`GENDER_BIAS_SHIFT = 1.0`) | 90.3% | 83.2% | 95.3% |
+
+These are per-frame numbers. In the app each person is judged by the average of many frames. Faces smaller than 1.2% of the frame width or turned more than 45% to the side are skipped.
 
 ## Quick start
 
@@ -84,11 +84,10 @@ cd <repo-name>
 python -m venv venv
 venv\Scripts\activate            # Linux / macOS: source venv/bin/activate
 pip install -r requirements.txt
-pip install -r requirements_mivolo.txt   # for "mivolo" and "hybrid" modes (~1 GB)
 python server.py
 ```
 
-Models download automatically on the first run (`models/` and the Hugging Face cache).
+Models download automatically on the first run into `models/`.
 
 Put your ads into folders (file name = title on screen, `dior_sauvage.mp4` → "Dior Sauvage"):
 
@@ -118,14 +117,12 @@ engine.py          main loop: frames, analysis threads, visitors, ad switching
 face_detector.py   YuNet face detection
 tracker.py         matching faces between frames (position, speed, size, clothing colors)
 fairface.py        FairFace age / gender (ONNX)
-mivolo_model.py    MiVOLO v2 age / gender from face + body (PyTorch)
 genderage.py       optional InsightFace model
 rules.py           which category to show
 video_source.py    webcam / file / RTSP with low latency
 db.py              anonymous statistics (SQLite)
 config.py          all settings in one place
 static/            web interface (HTML, CSS, JS, Chart.js)
-mivolo/            MiVOLO model code (Apache-2.0)
 ```
 
 ## Privacy
@@ -140,13 +137,14 @@ mivolo/            MiVOLO model code (Apache-2.0)
 |---|---|---|
 | [YuNet](https://github.com/opencv/opencv_zoo) | face detection | MIT |
 | [FairFace](https://github.com/joojs/fairface) | age / gender | CC BY 4.0 |
-| [MiVOLO v2](https://huggingface.co/iitolstykh/mivolo_v2) | age / gender (face + body) | code Apache-2.0; check the weights' terms before commercial use |
+| [MiVOLO v2](https://huggingface.co/iitolstykh/mivolo_v2) | reference labels for the accuracy test only | code Apache-2.0 |
 | [InsightFace genderage](https://github.com/deepinsight/insightface) | optional, off by default | non-commercial only |
 | [Chart.js](https://www.chartjs.org/), [Inter](https://rsms.me/inter/) | charts, font | MIT, OFL |
 
 ## Roadmap
 
 - New presentation-ready design
+- Hybrid mode: FairFace for speed + MiVOLO (face + body) for accuracy
 - Run on a mini PC next to the screen instead of a laptop
 - Several screens and cameras from one panel
 - Export of analytics reports for advertisers

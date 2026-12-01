@@ -3,8 +3,8 @@
 import os
 import random
 import threading
+import math
 import time
-from statistics import mean
 import uuid
 from collections import deque
 
@@ -23,6 +23,14 @@ from video_source import VideoSource
 
 
 # ---------------------------------------------------------------- Анализ лиц
+
+def _calibrate(p):
+    """FairFace чаще ошибается в сторону «мужчина». Сдвигаем её ответ на GENDER_BIAS_SHIFT (в логитах),
+    чтобы ошибки по женщинам и мужчинам стали примерно равными. 0 = без поправки."""
+    p = min(max(p, 1e-4), 1 - 1e-4)
+    z = math.log(p / (1 - p)) + C.GENDER_BIAS_SHIFT
+    return 1 / (1 + math.exp(-z))
+
 
 def _head_turn(lm):
     """Насколько голова повёрнута вбок: смещение носа от середины глаз в долях расстояния между глазами."""
@@ -48,9 +56,8 @@ def _look(frame, x, y, w, h):
 class FaceAnalyzer(threading.Thread):
     """Фоновый поток: анализирует самый свежий кадр. Старые кадры пропускаются, задержка не копится."""
 
-    def __init__(self, tracker, tracker_lock):
+    def __init__(self):
         super().__init__(daemon=True)
-        self.tracker, self.tracker_lock = tracker, tracker_lock
         self.detector = FaceDetector(C.MIN_FACE_CONFIDENCE)
         self.mivolo = None
         if C.GENDER_MODEL == "mivolo":
@@ -65,76 +72,41 @@ class FaceAnalyzer(threading.Thread):
         self.insight = GenderAge() if C.USE_INSIGHTFACE and not self.mivolo else None
         self.lock = threading.Lock()
         self.frame, self.faces, self.result_id = None, [], 0
-        self.cycle = 0.1             # сколько секунд занимает один анализ (среднее)
 
     def analyze(self, frame):
-        """Найти лица -> сопоставить с людьми (трекер) -> оценить пол/возраст тех, кому оценок ещё мало.
-        Тяжёлая модель тратит время в первую очередь на новых людей, а не на тех, про кого уже всё ясно."""
+        faces = []
         min_size = max(C.MIN_FACE_SIZE, C.MIN_FACE_FRACTION * frame.shape[1])
         found = [f for f in self.detector.detect(frame)
                  if f[2] >= min_size and _head_turn(f[5]) <= C.MAX_HEAD_TURN]
-        dets = [((x + w // 2, y + h // 2), (x, y, w, h), None, None, _look(frame, x, y, w, h))
-                for x, y, w, h, *_ in found]
-        with self.tracker_lock:
-            tracks = self.tracker.update(dets, frame.shape[1])
-
-        if self.mivolo:
-            enough, limit = C.MIVOLO_ENOUGH_VOTES, C.MIVOLO_MAX_FACES
-        else:
-            enough, limit = C.HISTORY, len(found)
-        # кому нужна оценка: новым (мало оценок) и, реже, уже известным — перепроверка, что под номером тот же человек
-        now = time.time()
-        need = [(t, f) for t, f in zip(tracks, found)
-                if t.votes < enough or now - t.last_vote > C.RECHECK_SEC]
-        need = sorted(need, key=lambda tf: (tf[0].votes >= enough, tf[0].votes, tf[0].last_vote, -tf[1][2]))[:limit]
-
-        if self.mivolo and need:
-            results = self.mivolo.predict(frame, [tuple(f[:4]) for _, f in need], [tuple(f[:4]) for f in found])
-            votes = [(t, results[tuple(f[:4])]) for t, f in need]
-        else:
-            votes = []
-            for t, (x, y, w, h, conf, landmarks) in need:
-                ff = self.fairface.predict(frame, landmarks)    # возраст (умеет детей) + пол
-                if ff is None:
-                    continue
-                age, p_female = ff
-                if self.insight:                                # второе мнение о поле
-                    p_female = (p_female + self.insight.predict(frame, x, y, w, h)[1]) / 2
-                votes.append((t, (age, p_female)))
-        with self.tracker_lock:
-            for t, (age, p_female) in votes:
-                if self.mivolo and t.votes >= 1 and abs(p_female - mean(t.p_female)) > C.SPLIT_GENDER_DIFF:
-                    # модель уверенно видит другой пол -> трекер перепутал людей: заводим нового
-                    new = self.tracker.split(t, t.look)
-                    tracks = [new if x is t else x for x in tracks]
-                    t = new
-                t.vote(age, p_female)
-        return tracks                                            # без оценки рамка подписана «Analyzing...»
+        if self.mivolo:                                          # MiVOLO: все лица кадра одним пакетом
+            results = self.mivolo.predict(frame, [tuple(f[:4]) for f in found])
+            return [((x, y, w, h), *results[(x, y, w, h)], _look(frame, x, y, w, h))
+                    for x, y, w, h, *_ in found if (x, y, w, h) in results]
+        for x, y, w, h, conf, landmarks in found:
+            ff = self.fairface.predict(frame, landmarks)        # возраст (умеет детей) + пол
+            if ff is None:
+                continue
+            age, p_female = ff
+            if self.insight:                                    # второе мнение о поле
+                p_female = (p_female + self.insight.predict(frame, x, y, w, h)[1]) / 2
+            p_female = _calibrate(p_female)
+            faces.append(((x, y, w, h), age, p_female, _look(frame, x, y, w, h)))
+        return faces
 
     def submit(self, frame):
         with self.lock:
             self.frame = frame
 
     def run(self):
-        last_error = None
         while True:
             with self.lock:
                 frame, self.frame = self.frame, None
             if frame is None:
                 time.sleep(0.005)
                 continue
-            started = time.time()
-            try:
-                faces = self.analyze(frame)
-            except Exception as e:                              # одна ошибка не должна останавливать анализ
-                msg = f"Ошибка анализа кадра: {type(e).__name__}: {e}"
-                if msg != last_error:                           # не засыпаем терминал одной и той же ошибкой
-                    log.error(msg)
-                    last_error = msg
-                faces = []
+            faces = self.analyze(frame)
             with self.lock:
                 self.faces, self.result_id = faces, self.result_id + 1
-                self.cycle = 0.7 * self.cycle + 0.3 * (time.time() - started)
 
     def latest(self):
         with self.lock:
@@ -175,8 +147,8 @@ class Engine(threading.Thread):
         self.conn = db.connect()
         self.library = load_library()
         self.counts = db.impressions_today(self.conn)   # показы сегодня -> ротация
+        self.analyzer = FaceAnalyzer()
         self.tracker = CentroidTracker()
-        self.analyzer = FaceAnalyzer(self.tracker, self.lock)
         self.departed = []           # (время ухода, категория, served) — ушли во время текущего ролика
         self.source = C.CAMERA_SOURCE
         self.ready = None            # открытый в фоне новый источник, ждёт подмены
@@ -311,8 +283,8 @@ class Engine(threading.Thread):
         return self.conn.execute("SELECT COUNT(*) FROM visitors WHERE day=?", (db.today(),)).fetchone()[0]
 
     def _record(self, t):
+        args = (t.category, t.gender or "Unknown", age_to_group(t.age), round(t.age, 1))
         if t.visitor_id is None and t.confirmed:
-            args = (t.category, t.gender or "Unknown", age_to_group(t.age), round(t.age, 1))
             t.visitor_id = db.start_visitor(self.conn, t.first_seen, *args)
             self.visitors_today += 1
             group = age_to_group(t.age)
@@ -336,8 +308,9 @@ class Engine(threading.Thread):
         faces = []
         now = time.time()
         for t in tracks:
-            x, y, w, h = t.box
-            dt = min(now - t.last_seen, 1.0)                     # пока ждём анализ — двигаем рамку за человеком
+            x, y, w, h = t.sbox or t.box
+            # рамка — с последнего анализа; сдвигаем её туда, где человек сейчас (по его скорости)
+            dt = min(now - t.last_seen, 0.4)
             x, y = x + t.velocity[0] * dt, y + t.velocity[1] * dt
             if C.BLUR_FACES:
                 bx, by, bw, bh = [int(v * k) for v in t.box]
@@ -347,9 +320,9 @@ class Engine(threading.Thread):
                     small = cv2.resize(roi, (8, 8), interpolation=cv2.INTER_LINEAR)
                     img[y0:by + bh, x0:bx + bw] = cv2.resize(small, (roi.shape[1], roi.shape[0]),
                                                              interpolation=cv2.INTER_NEAREST)
-            faces.append({"x": x / W, "y": y / H, "w": w / W, "h": h / H, "id": t.id,
+            faces.append({"x": round(x / W, 4), "y": round(y / H, 4), "w": round(w / W, 4), "h": round(h / H, 4), "id": t.id,
                           "confirmed": t.confirmed, "category": t.category if t.confirmed else None,
-                          "age": C.GROUP_LABELS.get(age_to_group(t.age), "") if t.votes else ""})
+                          "age": C.GROUP_LABELS.get(age_to_group(t.age), "")})
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ok:
             with self.lock:
@@ -403,20 +376,19 @@ class Engine(threading.Thread):
                 frame = cv2.flip(frame, 1)
 
             self.analyzer.submit(frame)
-            tracks, rid = self.analyzer.latest()
+            faces, rid = self.analyzer.latest()
             if rid != last_id:
                 last_id = rid
-                visible = list(tracks)                          # трекинг уже сделан в потоке анализа
+                dets = [((x + w // 2, y + h // 2), (x, y, w, h), age, p, look) for (x, y, w, h), age, p, look in faces]
+                with self.lock:
+                    visible = self.tracker.update(dets, frame.shape[1])
                 for t in visible:
                     self._record(t)
-                with self.lock:
-                    removed, self.tracker.removed = self.tracker.removed, []
-                for t in removed:
-                    self._finish(t)
+                while self.tracker.removed:
+                    self._finish(self.tracker.removed.pop())
                 visible = [t for t in visible if t.box]
 
             if time.time() - last_render >= 1 / C.PREVIEW_FPS:
                 last_render = time.time()
-                keep = max(0.5, 1.5 * self.analyzer.cycle)   # медленная модель -> рамка держится до следующего анализа
-                fresh = [t for t in visible if time.time() - t.last_seen < keep]
+                fresh = [t for t in visible if time.time() - t.last_seen < 0.5]
                 self._render(frame, fresh)
