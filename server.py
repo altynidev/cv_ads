@@ -46,6 +46,16 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.middleware("http")
+async def no_cache_static(request, call_next):
+    """Браузер не должен хранить старые версии интерфейса: после правок кода
+    страница сразу берёт новые common.js / style.css (без Ctrl+F5)."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static") or request.url.path in ("/control", "/screen", "/analytics"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 os.makedirs(C.ADS_DIR, exist_ok=True)
 app.mount("/ads", StaticFiles(directory=C.ADS_DIR), name="ads")
 app.mount("/static", StaticFiles(directory="static"), name="static")
