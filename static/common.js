@@ -194,12 +194,23 @@ function drawFaces(img, layer, faces) {
       requestAnimationFrame(() => el.classList.remove("appear"));
     }
     const cat = f.confirmed ? f.category : null;
-    const label = !f.confirmed ? "Analyzing..." : cat === "kids" ? "Child" : `${GENDER[cat]} | ${f.age}`;
     const x = ox + f.x * nw * k, y = oy + f.y * nh * k, w = f.w * nw * k, h = f.h * nh * k;
-    el.style.cssText = `--c:${cat ? CAT_COLORS[cat] : CAT_COLORS.unknown};left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+    // Подпись подстраивается под размер лица, чтобы на мелких лицах не закрывать картинку:
+    // крупное лицо — «Woman | 26-40», среднее — «W 26-40», мелкое — одна буква.
+    const SHORT = { women: "W", men: "M", unknown: "?" };
+    let label;
+    if (!f.confirmed) label = w < 60 ? "" : "Analyzing...";            // мелкое неопознанное лицо — только рамка
+    else if (cat === "kids") label = w < 40 ? "C" : "Child";
+    else if (w >= 90) label = `${GENDER[cat]} | ${f.age}`;
+    else if (w >= 40) label = `${SHORT[cat]} ${f.age}`;
+    else label = SHORT[cat];
+    const fs = Math.round(Math.max(9, Math.min(13, w * 0.2)));           // шрифт 9–13 px
+    el.style.cssText = `--c:${cat ? CAT_COLORS[cat] : CAT_COLORS.unknown};--fs:${fs}px;--bw:${w < 40 ? 2 : 3}px;` +
+                       `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
     el.classList.toggle("inside", y < 30);
     const span = el.firstChild;
     if (span.textContent !== label) span.textContent = label;
+    span.style.display = label ? "" : "none";
   }
   for (const el of [...layer.children]) if (!alive.has(el.id)) el.remove();
 }

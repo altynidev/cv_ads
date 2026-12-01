@@ -84,12 +84,13 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 
 /* рамки лиц на камере */
 .faces { position: absolute; inset: 0; pointer-events: none; }
-.face { position: absolute; border: 3px solid var(--c); border-radius: 10px;
+.face { position: absolute; border: var(--bw, 3px) solid var(--c); border-radius: 10px;
         transition: left .1s linear, top .1s linear, width .1s linear, height .1s linear, border-color .3s, opacity .25s; }
 .face.appear { opacity: 0; }
 .face span { transition: background-color .3s; }
-.face span { position: absolute; left: -3px; bottom: calc(100% + 4px); white-space: nowrap; background: var(--c);
-             color: #fff; font-size: 13px; font-weight: 700; padding: 3px 8px; border-radius: 7px; }
+.face span { position: absolute; left: calc(-1 * var(--bw, 3px)); bottom: calc(100% + 3px); white-space: nowrap;
+             background: var(--c); color: #fff; font-size: var(--fs, 13px); font-weight: 700; line-height: 1.25;
+             padding: calc(var(--fs, 13px) * .15) calc(var(--fs, 13px) * .45); border-radius: 7px; }
 .face.inside span { bottom: auto; top: 4px; left: 4px; }   /* лицо у верхнего края: подпись внутри рамки */
 #cam:not([src]) { visibility: hidden; }   /* пока не пришёл первый кадр */
 
