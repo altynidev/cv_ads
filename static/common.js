@@ -199,13 +199,14 @@ function drawFaces(img, layer, faces) {
     // крупное лицо — «Woman | 26-40», среднее — «W 26-40», мелкое — одна буква.
     const SHORT = { women: "W", men: "M", unknown: "?" };
     let label;
-    if (!f.confirmed) label = w < 60 ? "" : "Analyzing...";            // мелкое неопознанное лицо — только рамка
-    else if (cat === "kids") label = w < 40 ? "C" : "Child";
-    else if (w >= 90) label = `${GENDER[cat]} | ${f.age}`;
-    else if (w >= 40) label = `${SHORT[cat]} ${f.age}`;
+    if (!f.confirmed) label = w < 80 ? "" : "Analyzing...";            // мелкое неопознанное лицо — только рамка
+    else if (w < 22) label = "";                                       // совсем мелкое — только рамка
+    else if (cat === "kids") label = w < 50 ? "C" : "Child";
+    else if (w >= 120) label = `${GENDER[cat]} | ${f.age}`;
+    else if (w >= 50) label = `${SHORT[cat]} ${f.age}`;
     else label = SHORT[cat];
-    const fs = Math.round(Math.max(9, Math.min(13, w * 0.2)));           // шрифт 9–13 px
-    el.style.cssText = `--c:${cat ? CAT_COLORS[cat] : CAT_COLORS.unknown};--fs:${fs}px;--bw:${w < 40 ? 2 : 3}px;` +
+    const fs = Math.round(Math.max(8, Math.min(11, w * 0.14)));          // шрифт 8–11 px
+    el.style.cssText = `--c:${cat ? CAT_COLORS[cat] : CAT_COLORS.unknown};--fs:${fs}px;--bw:${w < 50 ? 1.5 : 2}px;` +
                        `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
     el.classList.toggle("inside", y < 30);
     const span = el.firstChild;

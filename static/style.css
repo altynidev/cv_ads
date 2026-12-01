@@ -89,8 +89,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .face.appear { opacity: 0; }
 .face span { transition: background-color .3s; }
 .face span { position: absolute; left: calc(-1 * var(--bw, 3px)); bottom: calc(100% + 3px); white-space: nowrap;
-             background: var(--c); color: #fff; font-size: var(--fs, 13px); font-weight: 700; line-height: 1.25;
-             padding: calc(var(--fs, 13px) * .15) calc(var(--fs, 13px) * .45); border-radius: 7px; }
+             background: var(--c); color: #fff; font-size: var(--fs, 13px); font-weight: 600; line-height: 1.2;
+             padding: calc(var(--fs, 13px) * .1) calc(var(--fs, 13px) * .35); border-radius: 5px; }
 .face.inside span { bottom: auto; top: 4px; left: 4px; }   /* лицо у верхнего края: подпись внутри рамки */
 #cam:not([src]) { visibility: hidden; }   /* пока не пришёл первый кадр */
 
