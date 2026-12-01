@@ -1,5 +1,5 @@
 # Проверка качества распознавания на видео: сохраняет кадры с подписями в папку check/.
-# Запуск:  python check_video.py sources\3.mp4        (модель берётся из config.py, GENDER_MODEL)
+# Запуск:  python check_video.py sources\3.mp4
 #          python check_video.py sources\3.mp4 8      (8 кадров вместо 6)
 import os
 import sys
@@ -9,24 +9,24 @@ import cv2
 import numpy as np
 
 import config as C
-from engine import _head_turn
+from engine import _calibrate, _head_turn
 from face_detector import FaceDetector
 
 path = sys.argv[1]
 count = int(sys.argv[2]) if len(sys.argv) > 2 else 6
 detector = FaceDetector(C.MIN_FACE_CONFIDENCE)
-if C.GENDER_MODEL == "mivolo":
-    from mivolo_model import MiVOLO
-    model = MiVOLO()
-    def classify(frame, faces):
-        boxes = [tuple(f[:4]) for f in faces]
-        res = model.predict(frame, boxes, boxes)
-        return [res[b] for b in boxes]
-else:
-    from fairface import FairFace
-    model = FairFace()
-    def classify(frame, faces):
-        return [model.predict(frame, f[5]) or (0, 0.5) for f in faces]
+from fairface import FairFace
+model = FairFace()
+
+
+def classify(frame, faces):
+    """FairFace + та же поправка пола, что и в программе (GENDER_BIAS_SHIFT)."""
+    out = []
+    for f in faces:
+        age, p = model.predict(frame, f[5]) or (0, 0.5)
+        out.append((age, _calibrate(p)))
+    return out
+
 
 os.makedirs("check", exist_ok=True)
 name = os.path.splitext(os.path.basename(path))[0]
